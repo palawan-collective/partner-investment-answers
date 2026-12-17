@@ -7,11 +7,14 @@ import {
   Edit3,
   FileSpreadsheet,
   History,
+  Lock,
   MapPin,
   MessageSquare,
   Plus,
   Send,
+  ShieldCheck,
   Trash2,
+  Unlock,
 } from 'lucide-react';
 import type {
   AnswerItem,
@@ -43,6 +46,7 @@ import { AttachmentViewer } from './AttachmentViewer';
 import { BusinessOpportunityBrief } from './BusinessOpportunityBrief';
 import { ProposalMemoryView } from './ProposalMemoryView';
 import { QuestionAnswerForm } from './QuestionAnswerForm';
+import { ProposalSummaryModal, type ProposalSummaryMode } from './ProposalSummaryModal';
 
 interface QuestionWorkspaceProps {
   proposal: Proposal;
@@ -76,6 +80,9 @@ export const QuestionWorkspace: React.FC<QuestionWorkspaceProps> = ({
   const [answeringQuestionId, setAnsweringQuestionId] = useState<string | null>(null);
   const [editingAnswer, setEditingAnswer] = useState<AnswerItem | undefined>(undefined);
   const [expandedHistoryIds, setExpandedHistoryIds] = useState<Record<string, boolean>>({});
+
+  // Review / approval workflow
+  const [summaryMode, setSummaryMode] = useState<ProposalSummaryMode | null>(null);
 
   // Active comment composer state
   const [commentingQuestionId, setCommentingQuestionId] = useState<string | null>(null);
@@ -116,6 +123,11 @@ export const QuestionWorkspace: React.FC<QuestionWorkspaceProps> = ({
   }
 
   const progress = calculateProposalProgress(proposal);
+  const approval = proposal.approval || {};
+  const isAdmin = profile.role === 'Admin';
+  const isSubmitted = Boolean(approval.submittedAt);
+  const isApproved = Boolean(approval.approvedAt);
+  const isLocked = isApproved && approval.locked !== false;
   const hasAll10Hospitality =
     proposal.questions.length >= 10 &&
     proposal.questions.some((q) => q.type === 'property_takeover');
@@ -230,6 +242,11 @@ export const QuestionWorkspace: React.FC<QuestionWorkspaceProps> = ({
     );
 
     const hasMedia = payload.images.length > 0;
+    const wasEditing = Boolean(editingAnswer);
+    const visibleIndex = visibleQuestions.findIndex((item) => item.id === q.id);
+    const nextVisibleQuestion = visibleIndex >= 0 ? visibleQuestions[visibleIndex + 1] : undefined;
+    const scrollTargetId = wasEditing || !nextVisibleQuestion ? q.id : nextVisibleQuestion.id;
+
     onUpdateProposal(
       {
         ...proposal,
@@ -250,6 +267,16 @@ export const QuestionWorkspace: React.FC<QuestionWorkspaceProps> = ({
 
     setAnsweringQuestionId(null);
     setEditingAnswer(undefined);
+
+    // After the (often very tall) answer form collapses, keep the user on the
+    // next question instead of letting the viewport drift to the page bottom.
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        document
+          .getElementById(`question-card-${scrollTargetId}`)
+          ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    });
   };
 
   const handleSubmitComment = (q: QuestionItem) => {
@@ -319,6 +346,73 @@ export const QuestionWorkspace: React.FC<QuestionWorkspaceProps> = ({
     setTimeout(() => setExpectationSavedNotice(''), 3000);
   };
 
+  const handleSubmitForApproval = () => {
+    const now = new Date().toISOString();
+    onUpdateProposal(
+      {
+        ...proposal,
+        status: 'in_review',
+        approval: {
+          ...approval,
+          submittedAt: now,
+          submittedBy: profile.name,
+          submittedByUserId: profile.id,
+        },
+        updatedAt: now,
+      },
+      { actionText: 'submitted the proposal for admin approval', kind: 'proposal' }
+    );
+    setSummaryMode(null);
+  };
+
+  const handleApproveProposal = () => {
+    if (!isAdmin) return;
+    const now = new Date().toISOString();
+    onUpdateProposal(
+      {
+        ...proposal,
+        status: 'aligned',
+        approval: {
+          ...approval,
+          approvedAt: now,
+          approvedBy: profile.name,
+          approvedByUserId: profile.id,
+          locked: true,
+        },
+        updatedAt: now,
+      },
+      { actionText: 'approved and completed the proposal', kind: 'proposal' }
+    );
+    setSummaryMode(null);
+    setAnsweringQuestionId(null);
+    setEditingAnswer(undefined);
+    setCommentingQuestionId(null);
+  };
+
+  const handleToggleApprovalLock = () => {
+    if (!isAdmin || !isApproved) return;
+    const now = new Date().toISOString();
+    const nextLocked = !isLocked;
+    onUpdateProposal(
+      {
+        ...proposal,
+        approval: {
+          ...approval,
+          locked: nextLocked,
+          unlockedAt: nextLocked ? approval.unlockedAt : now,
+          unlockedBy: nextLocked ? approval.unlockedBy : profile.name,
+        },
+        updatedAt: now,
+      },
+      {
+        actionText: nextLocked
+          ? 'locked the approved proposal'
+          : 'unlocked the approved proposal for edits',
+        kind: 'proposal',
+      }
+    );
+  };
+
   let lastSection = '';
 
   return (
@@ -339,6 +433,7 @@ export const QuestionWorkspace: React.FC<QuestionWorkspaceProps> = ({
             <select
               aria-label="Proposal stage"
               value={proposal.status}
+              disabled={isLocked}
               onChange={(e) => handleStatusChange(e.target.value as ProposalStatus)}
               className="min-h-[40px] sm:min-h-[38px] rounded-lg border border-[#D8CFC0] dark:border-[#3B424B] bg-[#F7F2EA] dark:bg-[#24292F] px-3 py-1.5 text-base sm:text-xs font-semibold lg:hidden"
             >
@@ -353,6 +448,7 @@ export const QuestionWorkspace: React.FC<QuestionWorkspaceProps> = ({
             <select
               aria-label="Proposal stage"
               value={proposal.status}
+              disabled={isLocked}
               onChange={(e) => handleStatusChange(e.target.value as ProposalStatus)}
               className="hidden lg:inline-flex min-h-[38px] rounded-lg border border-[#D8CFC0] dark:border-[#3B424B] bg-[#F7F2EA] dark:bg-[#24292F] px-3 py-1.5 text-xs font-semibold"
             >
@@ -362,7 +458,7 @@ export const QuestionWorkspace: React.FC<QuestionWorkspaceProps> = ({
               <option value="aligned">Aligned &amp; Ready</option>
             </select>
 
-            {!hasAll10Hospitality && (
+            {!hasAll10Hospitality && !isLocked && (
               <button
                 type="button"
                 onClick={handleApplyHospitality10}
@@ -391,14 +487,16 @@ export const QuestionWorkspace: React.FC<QuestionWorkspaceProps> = ({
               <span>Opportunity Brief</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => setShowBuilder((v) => !v)}
-              className="col-span-2 sm:col-span-1 inline-flex min-h-[42px] sm:min-h-[38px] items-center justify-center gap-1.5 rounded-lg bg-[#B60212] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#96020F]"
-            >
-              <Plus className="h-3.5 w-3.5 shrink-0" />
-              <span>{showBuilder ? 'Close Builder' : 'Add Question'}</span>
-            </button>
+            {!isLocked && (
+              <button
+                type="button"
+                onClick={() => setShowBuilder((v) => !v)}
+                className="col-span-2 sm:col-span-1 inline-flex min-h-[42px] sm:min-h-[38px] items-center justify-center gap-1.5 rounded-lg bg-[#B60212] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#96020F]"
+              >
+                <Plus className="h-3.5 w-3.5 shrink-0" />
+                <span>{showBuilder ? 'Close Builder' : 'Add Question'}</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -455,6 +553,46 @@ export const QuestionWorkspace: React.FC<QuestionWorkspaceProps> = ({
         </div>
 
       </div>
+
+      {isApproved && (
+        <div
+          className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4 ${
+            isLocked
+              ? 'border-emerald-300 bg-emerald-50 dark:border-emerald-800 dark:bg-emerald-950/30'
+              : 'border-[#CD7C32]/40 bg-[#E7CCB1]/20 dark:border-[#CD7C32]/40 dark:bg-[#24292F]'
+          }`}
+        >
+          <div>
+            <p
+              className={`inline-flex items-center gap-2 text-sm font-bold ${
+                isLocked
+                  ? 'text-emerald-800 dark:text-emerald-400'
+                  : 'text-[#CD7C32] dark:text-[#E7CCB1]'
+              }`}
+            >
+              {isLocked ? <Lock className="h-4 w-4" /> : <Unlock className="h-4 w-4" />}
+              {isLocked ? 'Approved & locked' : 'Approved but unlocked for edits'}
+            </p>
+            <p className="mt-1 text-xs text-[#4A4E54] dark:text-[#B8B4AC]">
+              Approved by {approval.approvedBy} on{' '}
+              {approval.approvedAt ? formatDateTime(approval.approvedAt) : 'an earlier date'}.
+              {isLocked
+                ? ' The proposal is read-only for everyone.'
+                : ' Edits are allowed until it is locked again.'}
+            </p>
+          </div>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={handleToggleApprovalLock}
+              className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-[#D8CFC0] dark:border-[#3B424B] bg-[#FFFDF9] dark:bg-[#1B1F24] px-3.5 py-2 text-xs font-semibold hover:border-[#B60212] transition-colors"
+            >
+              {isLocked ? <Unlock className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
+              <span>{isLocked ? 'Unlock to edit' : 'Lock proposal'}</span>
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Custom Question Builder */}
       {showBuilder && (
@@ -541,7 +679,7 @@ export const QuestionWorkspace: React.FC<QuestionWorkspaceProps> = ({
 
                 <article
                   id={`question-card-${q.id}`}
-                  className="rounded-xl border border-[#E2D9CB] dark:border-[#3B424B] bg-[#FFFDF9] dark:bg-[#1B1F24] p-4 sm:p-6"
+                  className="scroll-mt-24 rounded-xl border border-[#E2D9CB] dark:border-[#3B424B] bg-[#FFFDF9] dark:bg-[#1B1F24] p-4 sm:p-6"
                 >
                   {/* Question Header */}
                   <div className="flex items-start justify-between gap-3">
@@ -579,7 +717,7 @@ export const QuestionWorkspace: React.FC<QuestionWorkspaceProps> = ({
                       </p>
                     </div>
 
-                    {proposal.questions.length > 1 && (
+                    {proposal.questions.length > 1 && !isLocked && (
                       <button
                         type="button"
                         onClick={() => handleDeleteQuestion(q.id)}
@@ -634,17 +772,19 @@ export const QuestionWorkspace: React.FC<QuestionWorkspaceProps> = ({
                                 <span className="font-mono-tabular">
                                   {formatDateTime(ans.updatedAt || ans.createdAt)}
                                 </span>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setAnsweringQuestionId(q.id);
-                                    setEditingAnswer(ans);
-                                  }}
-                                  className="inline-flex items-center gap-1 font-semibold text-[#B60212] dark:text-[#E7CCB1] hover:underline"
-                                >
-                                  <Edit3 className="h-3 w-3" />
-                                  <span>Edit</span>
-                                </button>
+                                {!isLocked && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setAnsweringQuestionId(q.id);
+                                      setEditingAnswer(ans);
+                                    }}
+                                    className="inline-flex items-center gap-1 font-semibold text-[#B60212] dark:text-[#E7CCB1] hover:underline"
+                                  >
+                                    <Edit3 className="h-3 w-3" />
+                                    <span>Edit</span>
+                                  </button>
+                                )}
                                 {(ans.revisions || []).length > 0 && (
                                   <button
                                     type="button"
@@ -782,6 +922,7 @@ export const QuestionWorkspace: React.FC<QuestionWorkspaceProps> = ({
                   )}
 
                   {/* Action Row — Uniform Touch Targets */}
+                  {!isLocked && (
                   <div className="mt-5 grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2.5">
                     <button
                       type="button"
@@ -814,9 +955,10 @@ export const QuestionWorkspace: React.FC<QuestionWorkspaceProps> = ({
                       <span>Comments ({q.comments.length})</span>
                     </button>
                   </div>
+                  )}
 
                   {/* Answer / Edit Composer */}
-                  {isAnsweringThis && (
+                  {isAnsweringThis && !isLocked && (
                     <QuestionAnswerForm
                       question={q}
                       authorName={profile.name}
@@ -957,6 +1099,7 @@ export const QuestionWorkspace: React.FC<QuestionWorkspaceProps> = ({
           </div>
         )}
 
+        {!isLocked && (
         <form onSubmit={handleSaveExpectations} className="space-y-4">
           <div className="space-y-2">
             <span className="block text-xs font-semibold">Status</span>
@@ -1000,7 +1143,98 @@ export const QuestionWorkspace: React.FC<QuestionWorkspaceProps> = ({
             </button>
           </div>
         </form>
+        )}
+
+        {/* Review / Submit / Approve */}
+        <div className="border-t border-[#E2D9CB] dark:border-[#3B424B] pt-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-[#B60212] dark:text-[#E7CCB1]">
+                Final step
+              </p>
+              <h3 className="mt-1 font-display-condensed text-xl text-[#151719] dark:text-[#F7F2EA]">
+                {isApproved ? 'Approved & finished' : isSubmitted ? 'Submitted for approval' : 'Review & completion'}
+              </h3>
+              <p className="mt-1 text-xs leading-relaxed text-[#4A4E54] dark:text-[#B8B4AC]">
+                {isApproved ? (
+                  <>
+                    Completed by {approval.approvedBy} on{' '}
+                    {approval.approvedAt ? formatDateTime(approval.approvedAt) : 'an earlier date'}.
+                  </>
+                ) : isSubmitted ? (
+                  <>
+                    Submitted by {approval.submittedBy} on{' '}
+                    {approval.submittedAt ? formatDateTime(approval.submittedAt) : 'an earlier date'}.
+                    {isAdmin
+                      ? ' Review the summary and approve when ready.'
+                      : ' Waiting for admin approval.'}
+                  </>
+                ) : (
+                  'Review the summary of everything filled out, then submit it for admin approval.'
+                )}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {!isSubmitted && !isApproved && (
+                <button
+                  type="button"
+                  onClick={() => setSummaryMode('submit')}
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg bg-[#B60212] px-4 py-2.5 text-xs sm:text-sm font-semibold text-white hover:bg-[#96020F] transition-colors"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  <span>Review &amp; Submit</span>
+                </button>
+              )}
+
+              {isSubmitted && !isApproved && isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setSummaryMode('approve')}
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg bg-[#B60212] px-4 py-2.5 text-xs sm:text-sm font-semibold text-white hover:bg-[#96020F] transition-colors"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  <span>Review &amp; Approve</span>
+                </button>
+              )}
+
+              {isSubmitted && !isApproved && !isAdmin && (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E7CCB1]/40 dark:bg-[#24292F] px-3 py-1.5 text-[11px] font-semibold text-[#CD7C32] dark:text-[#E7CCB1]">
+                  <Clock className="h-3.5 w-3.5" />
+                  Awaiting admin approval
+                </span>
+              )}
+
+              {isApproved && (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 dark:bg-emerald-950/40 px-3 py-1.5 text-[11px] font-semibold text-emerald-800 dark:text-emerald-400">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  Finished
+                </span>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setSummaryMode('view')}
+                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-[#D8CFC0] dark:border-[#3B424B] px-4 py-2.5 text-xs sm:text-sm font-semibold hover:border-[#B60212] transition-colors"
+              >
+                <Database className="h-3.5 w-3.5 text-[#CD7C32]" />
+                <span>View Summary</span>
+              </button>
+            </div>
+          </div>
+        </div>
       </section>
+
+      {summaryMode && (
+        <ProposalSummaryModal
+          proposal={proposal}
+          profile={profile}
+          mode={summaryMode}
+          onClose={() => setSummaryMode(null)}
+          onSubmit={summaryMode === 'submit' ? handleSubmitForApproval : undefined}
+          onApprove={summaryMode === 'approve' ? handleApproveProposal : undefined}
+        />
+      )}
     </div>
   );
 };

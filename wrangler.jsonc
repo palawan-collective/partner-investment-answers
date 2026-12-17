@@ -1,0 +1,27 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "partner-investment-answers",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-12-10",
+  "observability": {
+    "enabled": true
+  },
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "kv_namespaces": [
+    {
+      "binding": "VAULT_KV",
+      "id": "2ccc0eafe9014fd8aa9050e2e7b03296"
+    }
+  ],
+  "routes": [
+    {
+      "pattern": "partners.merqato.digital",
+      "custom_domain": true
+    }
+  ]
+}

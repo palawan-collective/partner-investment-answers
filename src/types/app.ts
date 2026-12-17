@@ -213,6 +213,18 @@ export interface PartnerExpectationEntry {
   updatedAt: string;
 }
 
+export interface ProposalApproval {
+  submittedAt?: string;
+  submittedBy?: string;
+  submittedByUserId?: string;
+  approvedAt?: string;
+  approvedBy?: string;
+  approvedByUserId?: string;
+  locked?: boolean;
+  unlockedAt?: string;
+  unlockedBy?: string;
+}
+
 export interface Proposal {
   id: string;
   ownerUserId: string;
@@ -230,6 +242,7 @@ export interface Proposal {
   collaborators: string[];
   questions: QuestionItem[];
   partnerExpectations?: PartnerExpectationEntry[];
+  approval?: ProposalApproval;
 }
 
 export interface ActivityNotification {

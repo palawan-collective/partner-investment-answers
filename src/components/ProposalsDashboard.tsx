@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import {
   ArrowUpRight,
+  CheckCircle2,
+  Clock,
   FolderKanban,
   LayoutGrid,
   List,
@@ -255,6 +257,25 @@ export const ProposalsDashboard: React.FC<ProposalsDashboardProps> = ({
                     />
                   </div>
 
+                  <div className="text-xs">
+                    {p.approval?.approvedAt ? (
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-400">
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Completed by {p.approval.approvedBy} ·{' '}
+                        {formatDateTime(p.approval.approvedAt)}
+                      </span>
+                    ) : p.approval?.submittedAt ? (
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-[#CD7C32] dark:text-[#E7CCB1]">
+                        <Clock className="h-3.5 w-3.5" />
+                        Submitted by {p.approval.submittedBy} · awaiting approval
+                      </span>
+                    ) : (
+                      <span className="text-[#4A4E54] dark:text-[#B8B4AC]">
+                        Not submitted for approval
+                      </span>
+                    )}
+                  </div>
+
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex items-center gap-3 text-xs text-[#4A4E54] dark:text-[#B8B4AC]">
                       <span className="inline-flex items-center gap-1">
@@ -298,7 +319,8 @@ export const ProposalsDashboard: React.FC<ProposalsDashboardProps> = ({
               <tr className="border-b border-[#E2D9CB] dark:border-[#3B424B] text-xs text-[#4A4E54] dark:text-[#B8B4AC]">
                 <th className="px-4 py-3 font-semibold">Proposal</th>
                 <th className="px-4 py-3 font-semibold">Stage</th>
-                <th className="px-4 py-3 font-semibold text-right">Completed</th>
+                <th className="px-4 py-3 font-semibold">Approval</th>
+                <th className="px-4 py-3 font-semibold text-right">Answered</th>
                 <th className="px-4 py-3 font-semibold text-right">Researching</th>
                 <th className="px-4 py-3 font-semibold text-right">Awaiting</th>
                 <th className="px-4 py-3 font-semibold text-right">Updated</th>
@@ -318,6 +340,29 @@ export const ProposalsDashboard: React.FC<ProposalsDashboardProps> = ({
                       <p className="text-xs text-[#4A4E54] dark:text-[#B8B4AC]">{p.businessType}</p>
                     </td>
                     <td className="px-4 py-3 text-xs font-medium">{STATUS_LABELS[p.status]}</td>
+                    <td className="px-4 py-3 text-xs">
+                      {p.approval?.approvedAt ? (
+                        <>
+                          <span className="block font-semibold text-emerald-700 dark:text-emerald-400">
+                            Completed
+                          </span>
+                          <span className="block text-[11px] text-[#4A4E54] dark:text-[#B8B4AC]">
+                            {p.approval.approvedBy} · {formatDateTime(p.approval.approvedAt)}
+                          </span>
+                        </>
+                      ) : p.approval?.submittedAt ? (
+                        <>
+                          <span className="block font-semibold text-[#CD7C32] dark:text-[#E7CCB1]">
+                            Awaiting approval
+                          </span>
+                          <span className="block text-[11px] text-[#4A4E54] dark:text-[#B8B4AC]">
+                            {p.approval.submittedBy} · {formatDateTime(p.approval.submittedAt)}
+                          </span>
+                        </>
+                      ) : (
+                        <span className="text-[#4A4E54] dark:text-[#B8B4AC]">Not submitted</span>
+                      )}
+                    </td>
                     <td className="px-4 py-3 text-right font-mono-tabular font-semibold">
                       {prog.completedQuestions}/{prog.totalQuestions} ({prog.completionPercent}%)
                     </td>
