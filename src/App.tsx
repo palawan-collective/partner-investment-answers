@@ -303,7 +303,10 @@ export default function App() {
     if (!workspace) {
       saveWorkspace(token, { proposals, notifications: [] }).catch(() => {});
     }
-    await importLegacyWorkspace(token, data);
+    // Legacy local vaults are no longer merged automatically (opt-in only).
+    if (localStorage.getItem('mq_legacy_import_enabled') === '1') {
+      await importLegacyWorkspace(token, data);
+    }
   };
 
   const scheduleServerSave = (data: WorkspaceVaultData) => {
