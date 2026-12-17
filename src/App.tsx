@@ -63,6 +63,17 @@ type ActiveTab = 'qa' | 'dashboard' | 'media';
 const PASSKEY_SESSION_KEY = 'merqato_home_passkey_unlocked';
 const HOME_ACCESS_PASSKEY = '5309';
 
+function readInviteFromHash(): { vaultId: string; passphrase: string } | null {
+  if (typeof window === 'undefined') return null;
+  const hash = window.location.hash.replace(/^#/, '');
+  if (!hash) return null;
+  const params = new URLSearchParams(hash);
+  const vaultId = params.get('join');
+  const passphrase = params.get('key');
+  if (!vaultId || !passphrase) return null;
+  return { vaultId, passphrase };
+}
+
 export default function App() {
   const [isDark, setIsDark] = useState<boolean>(() => getSavedTheme() === 'dark');
   const [homeUnlocked, setHomeUnlocked] = useState<boolean>(
@@ -117,6 +128,19 @@ export default function App() {
           .catch(() => null);
         if (!active) return;
         if (healthRes) setCapabilities(healthRes);
+
+        // Invite link: #join=<workspace code>&key=<workspace passphrase>
+        const invite = readInviteFromHash();
+        if (invite) {
+          window.history.replaceState(null, '', window.location.pathname + window.location.search);
+          setHomeUnlocked(true);
+          try {
+            await handleJoinWorkspace(invite.vaultId, invite.passphrase);
+            return;
+          } catch {
+            // Fall through to the normal sign-in flow if the invite is stale.
+          }
+        }
 
         if (activeUser) {
           const envelope = await loadEncryptedEnvelope(activeUser);
