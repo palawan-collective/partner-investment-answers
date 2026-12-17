@@ -50,7 +50,10 @@ async function api<T>(
   });
   const data = await res.json().catch(() => null);
   if (!res.ok) {
-    throw new Error((data && data.error) || `Request failed (${res.status}).`);
+    const message = (data && data.error) || `Request failed (${res.status}).`;
+    const error = new Error(message) as Error & { status?: number };
+    error.status = res.status;
+    throw error;
   }
   return data as T;
 }

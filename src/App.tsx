@@ -143,10 +143,14 @@ export default function App() {
   const [serverUser, setServerUser] = useState<AuthUser | null>(null);
   const [serverToken, setServerTokenState] = useState<string | null>(() => getServerToken());
   const [serverBooting, setServerBooting] = useState(true);
+  const [serverBootError, setServerBootError] = useState('');
   const [serverSaveState, setServerSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>(
     'idle'
   );
   const serverSaveTimerRef = useRef<number | null>(null);
+  const saveInFlightRef = useRef(false);
+  const latestVaultRef = useRef<WorkspaceVaultData | null>(null);
+  const lastWorkspaceUpdatedAtRef = useRef('');
 
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -272,6 +276,10 @@ export default function App() {
 
   // ---- Email/password server session ----
   const applyServerSession = async (token: string, user: AuthUser) => {
+    const result = await fetchWorkspace(token);
+    const workspace = result.workspace;
+    lastWorkspaceUpdatedAtRef.current = workspace?.updatedAt || '';
+
     setServerToken(token);
     setServerTokenState(token);
     setServerUser(user);
@@ -279,14 +287,6 @@ export default function App() {
     setHomeUnlocked(true);
     setShowOnboarding(false);
     setEditingProfile(false);
-
-    let workspace = null;
-    try {
-      const result = await fetchWorkspace(token);
-      workspace = result.workspace;
-    } catch {
-      workspace = null;
-    }
 
     const proposals =
       workspace && workspace.proposals.length
@@ -309,22 +309,35 @@ export default function App() {
     }
   };
 
+  const pushServerWorkspace = async (token: string, data: WorkspaceVaultData) => {
+    saveInFlightRef.current = true;
+    try {
+      const result = await saveWorkspace(token, {
+        proposals: data.proposals,
+        notifications: data.notifications,
+      });
+      lastWorkspaceUpdatedAtRef.current = result.updatedAt;
+      setServerSaveState('saved');
+    } catch {
+      setServerSaveState('error');
+      // Keep the latest data and retry shortly instead of losing the edit.
+      window.setTimeout(() => {
+        const latest = latestVaultRef.current;
+        if (latest) scheduleServerSave(latest);
+      }, 5000);
+    } finally {
+      saveInFlightRef.current = false;
+    }
+  };
+
   const scheduleServerSave = (data: WorkspaceVaultData) => {
     const token = serverToken;
     if (!token) return;
     if (serverSaveTimerRef.current) window.clearTimeout(serverSaveTimerRef.current);
     setServerSaveState('saving');
-    serverSaveTimerRef.current = window.setTimeout(async () => {
+    serverSaveTimerRef.current = window.setTimeout(() => {
       serverSaveTimerRef.current = null;
-      try {
-        await saveWorkspace(token, {
-          proposals: data.proposals,
-          notifications: data.notifications,
-        });
-        setServerSaveState('saved');
-      } catch {
-        setServerSaveState('error');
-      }
+      void pushServerWorkspace(token, data);
     }, 1200);
   };
 
@@ -384,6 +397,7 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
+    setServerBootError('');
     (async () => {
       const token = getServerToken();
       if (!token) {
@@ -394,9 +408,16 @@ export default function App() {
         const me = await fetchMe(token);
         if (!active) return;
         await applyServerSession(token, me.user);
-      } catch {
-        setServerToken(null);
-        if (active) setServerTokenState(null);
+      } catch (err) {
+        const status = (err as { status?: number })?.status;
+        if (status === 401) {
+          setServerToken(null);
+          if (active) setServerTokenState(null);
+        } else if (active) {
+          setServerBootError(
+            err instanceof Error ? err.message : 'Could not reach the server.'
+          );
+        }
       } finally {
         if (active) setServerBooting(false);
       }
@@ -406,6 +427,58 @@ export default function App() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    latestVaultRef.current = vaultData;
+  }, [vaultData]);
+
+  // Near-real-time refresh: check the shared workspace every 15 seconds.
+  useEffect(() => {
+    if (!serverUser || !serverToken) return;
+    let cancelled = false;
+    const tick = async () => {
+      if (document.visibilityState !== 'visible') return;
+      if (serverSaveTimerRef.current || saveInFlightRef.current) return;
+      try {
+        const result = await fetchWorkspace(serverToken);
+        const ws = result.workspace;
+        if (cancelled || !ws || !ws.updatedAt) return;
+        if (ws.updatedAt === lastWorkspaceUpdatedAtRef.current) return;
+        lastWorkspaceUpdatedAtRef.current = ws.updatedAt;
+        const current = latestVaultRef.current;
+        if (!current) return;
+        setVaultData({ ...current, proposals: ws.proposals, notifications: ws.notifications });
+        setSelectedProposalId((prev) =>
+          ws.proposals.some((p) => p.id === prev) ? prev : ws.proposals[0]?.id || ''
+        );
+      } catch {
+        // Keep the last known data; the next tick retries.
+      }
+    };
+    const interval = window.setInterval(tick, 15000);
+    tick();
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, [serverUser, serverToken]);
+
+  // Best-effort flush when the tab is hidden so the last edit is not lost.
+  useEffect(() => {
+    const flush = () => {
+      if (document.visibilityState !== 'hidden') return;
+      const timer = serverSaveTimerRef.current;
+      const data = latestVaultRef.current;
+      const token = serverToken;
+      if (!timer || !data || !token) return;
+      window.clearTimeout(timer);
+      serverSaveTimerRef.current = null;
+      void pushServerWorkspace(token, data);
+    };
+    document.addEventListener('visibilitychange', flush);
+    return () => document.removeEventListener('visibilitychange', flush);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [serverToken]);
 
   // ---- Cross-device auto sync: pull the newest vault once, then push changes ----
   const activeVaultId = vaultData?.profile.vaultId || '';
@@ -1024,13 +1097,38 @@ export default function App() {
     );
   }
 
+  if (!serverUser && serverBootError) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F7F2EA] px-4 text-[#151719] dark:bg-[#24292F] dark:text-[#F7F2EA]">
+        <div className="w-full max-w-md rounded-2xl border border-[#E2D9CB] dark:border-[#3B424B] bg-[#FFFDF9] dark:bg-[#1B1F24] p-6 text-center">
+          <p className="text-xs font-semibold text-[#B60212] dark:text-[#E7CCB1]">
+            Connection problem
+          </p>
+          <h1 className="mt-1 font-display-condensed text-2xl">Could not load the workspace</h1>
+          <p className="mt-2 text-sm text-[#4A4E54] dark:text-[#B8B4AC]">{serverBootError}</p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="mt-4 inline-flex min-h-[44px] items-center justify-center rounded-lg bg-[#B60212] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#96020F]"
+          >
+            Try again
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   if (!serverUser) {
     return (
       <AuthScreen
         isDark={isDark}
         onToggleTheme={() => handleToggleTheme()}
         onAuthenticated={(token, user) => {
-          void applyServerSession(token, user);
+          applyServerSession(token, user).catch((err) => {
+            setServerBootError(
+              err instanceof Error ? err.message : 'Could not load the workspace.'
+            );
+          });
         }}
       />
     );
