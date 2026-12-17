@@ -46,8 +46,17 @@ import {
   sendBrowserPushNotification,
   triggerFileDownload,
 } from './lib/format';
-import { createStarterNotifications, sanitizeVaultWithoutMockData } from './lib/seedData';
+import { createStarterNotifications, createStarterProposals, sanitizeVaultWithoutMockData } from './lib/seedData';
 import { pullRemoteEnvelope, pushRemoteEnvelope } from './lib/cloudSync';
+import {
+  fetchMe,
+  fetchWorkspace,
+  getServerToken,
+  logoutAccount,
+  saveWorkspace,
+  setServerToken,
+  type AuthUser,
+} from './lib/serverApi';
 import { HomeLandingPage } from './components/HomeLandingPage';
 import { SiteFooter } from './components/SiteFooter';
 import { OnboardingFlow } from './components/OnboardingFlow';
@@ -58,6 +67,8 @@ import { QuestionWorkspace } from './components/QuestionWorkspace';
 import { MediaLinksHub } from './components/MediaLinksHub';
 import { AdminSettingsModal } from './components/AdminSettingsModal';
 import { NewProposalModal } from './components/NewProposalModal';
+import { AuthScreen } from './components/AuthScreen';
+import { TeamModal } from './components/TeamModal';
 
 type ActiveTab = 'qa' | 'dashboard' | 'media';
 const PASSKEY_SESSION_KEY = 'merqato_home_passkey_unlocked';
@@ -72,6 +83,25 @@ function readInviteFromHash(): { vaultId: string; passphrase: string } | null {
   const passphrase = params.get('key');
   if (!vaultId || !passphrase) return null;
   return { vaultId, passphrase };
+}
+
+function profileFromUser(user: AuthUser, isDark: boolean): UserProfile {
+  return {
+    id: user.id,
+    name: user.name,
+    role: user.role,
+    email: user.email,
+    websiteUrl: 'https://merqato.digital/',
+    locationLabel: 'Palawan, Philippines',
+    notificationsEnabled: true,
+    pushGranted: false,
+    currencyPrimary: 'PHP',
+    themePreference: isDark ? 'dark' : 'light',
+    storageBackend: 'local-e2ee',
+    vaultId: 'server-workspace',
+    onboardingCompleted: true,
+    createdAt: new Date().toISOString(),
+  };
 }
 
 export default function App() {
@@ -109,6 +139,15 @@ export default function App() {
   const lastRemoteSerializedRef = useRef('');
   const syncTimerRef = useRef<number | null>(null);
 
+  // Email/password server session
+  const [serverUser, setServerUser] = useState<AuthUser | null>(null);
+  const [serverToken, setServerTokenState] = useState<string | null>(() => getServerToken());
+  const [serverBooting, setServerBooting] = useState(true);
+  const [serverSaveState, setServerSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>(
+    'idle'
+  );
+  const serverSaveTimerRef = useRef<number | null>(null);
+
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -116,6 +155,11 @@ export default function App() {
   }, [isDark]);
 
   useEffect(() => {
+    // A server session (email/password) handles booting instead of the local vault.
+    if (getServerToken()) {
+      setBooting(false);
+      return;
+    }
     let active = true;
     async function init() {
       try {
@@ -224,6 +268,140 @@ export default function App() {
     return () => {
       active = false;
     };
+  }, []);
+
+  // ---- Email/password server session ----
+  const applyServerSession = async (token: string, user: AuthUser) => {
+    setServerToken(token);
+    setServerTokenState(token);
+    setServerUser(user);
+    setActiveUserId(user.id);
+    setHomeUnlocked(true);
+    setShowOnboarding(false);
+    setEditingProfile(false);
+
+    let workspace = null;
+    try {
+      const result = await fetchWorkspace(token);
+      workspace = result.workspace;
+    } catch {
+      workspace = null;
+    }
+
+    const proposals =
+      workspace && workspace.proposals.length
+        ? workspace.proposals
+        : createStarterProposals(user.name, user.id);
+    const data: WorkspaceVaultData = {
+      profile: profileFromUser(user, isDark),
+      proposals,
+      notifications: workspace?.notifications || [],
+    };
+    setVaultData(data);
+    setSelectedProposalId(proposals[0]?.id || '');
+    setActiveTab('qa');
+    if (!workspace) {
+      saveWorkspace(token, { proposals, notifications: [] }).catch(() => {});
+    }
+    await importLegacyWorkspace(token, data);
+  };
+
+  const scheduleServerSave = (data: WorkspaceVaultData) => {
+    const token = serverToken;
+    if (!token) return;
+    if (serverSaveTimerRef.current) window.clearTimeout(serverSaveTimerRef.current);
+    setServerSaveState('saving');
+    serverSaveTimerRef.current = window.setTimeout(async () => {
+      serverSaveTimerRef.current = null;
+      try {
+        await saveWorkspace(token, {
+          proposals: data.proposals,
+          notifications: data.notifications,
+        });
+        setServerSaveState('saved');
+      } catch {
+        setServerSaveState('error');
+      }
+    }, 1200);
+  };
+
+  const importLegacyWorkspace = async (token: string, current: WorkspaceVaultData) => {
+    if (localStorage.getItem('mq_legacy_imported') === '1') return;
+    const candidates: Array<{ envelope: EncryptedVaultEnvelope; key: string }> = [];
+    const legacyEnvelope = await loadEncryptedEnvelope();
+    const legacyKey = getAutoDeviceKeyIfPresent();
+    if (legacyEnvelope && legacyKey) candidates.push({ envelope: legacyEnvelope, key: legacyKey });
+    for (const entry of getStoredUsersDirectory()) {
+      const envelope = await loadEncryptedEnvelope(entry.userId);
+      const key = getAutoDeviceKeyIfPresent(entry.userId);
+      if (envelope && key) candidates.push({ envelope, key });
+    }
+
+    let proposals = current.proposals;
+    let notifications = current.notifications;
+    let imported = 0;
+    const contentScore = (p: Proposal) =>
+      p.questions.reduce((n, q) => n + q.answers.length + q.comments.length, 0) +
+      (p.partnerExpectations?.length || 0);
+    for (const candidate of candidates) {
+      try {
+        const data = await decryptVaultData<WorkspaceVaultData>(candidate.envelope, candidate.key);
+        for (const proposal of data.proposals) {
+          const index = proposals.findIndex((p) => p.id === proposal.id);
+          if (index === -1) {
+            proposals = [...proposals, proposal];
+            imported += 1;
+          } else {
+            const existing = proposals[index];
+            const legacyHasMore =
+              contentScore(proposal) > contentScore(existing) ||
+              Date.parse(proposal.updatedAt) > Date.parse(existing.updatedAt);
+            if (legacyHasMore) {
+              proposals = proposals.map((p, i) => (i === index ? proposal : p));
+              imported += 1;
+            }
+          }
+        }
+        notifications = [...data.notifications, ...notifications]
+          .filter((n, i, arr) => arr.findIndex((x) => x.id === n.id) === i)
+          .slice(0, 50);
+      } catch {
+        // Skip vaults we cannot decrypt on this device.
+      }
+    }
+
+    localStorage.setItem('mq_legacy_imported', '1');
+    if (imported > 0) {
+      const merged: WorkspaceVaultData = { ...current, proposals, notifications };
+      setVaultData(merged);
+      setSelectedProposalId(proposals[0]?.id || '');
+      await saveWorkspace(token, { proposals, notifications });
+    }
+  };
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const token = getServerToken();
+      if (!token) {
+        if (active) setServerBooting(false);
+        return;
+      }
+      try {
+        const me = await fetchMe(token);
+        if (!active) return;
+        await applyServerSession(token, me.user);
+      } catch {
+        setServerToken(null);
+        if (active) setServerTokenState(null);
+      } finally {
+        if (active) setServerBooting(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // ---- Cross-device auto sync: pull the newest vault once, then push changes ----
@@ -350,6 +528,10 @@ export default function App() {
 
   const persistVault = async (next: WorkspaceVaultData, pass = activePassphrase) => {
     setVaultData(next);
+    if (serverUser) {
+      scheduleServerSave(next);
+      return;
+    }
     if (pass) {
       const env = await saveWorkspaceEncrypted(next, pass);
       setExistingEnvelope(env);
@@ -465,6 +647,16 @@ export default function App() {
   };
 
   const handleLogout = () => {
+    if (serverToken) {
+      logoutAccount(serverToken).catch(() => {});
+      setServerToken(null);
+      setServerTokenState(null);
+    }
+    if (serverSaveTimerRef.current) {
+      window.clearTimeout(serverSaveTimerRef.current);
+      serverSaveTimerRef.current = null;
+    }
+    setServerUser(null);
     setActiveUserId(null);
     setVaultData(null);
     setActivePassphrase('');
@@ -490,6 +682,11 @@ export default function App() {
   };
 
   const handleReturnToHome = () => {
+    if (serverUser) {
+      setActiveTab('qa');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
     if (typeof sessionStorage !== 'undefined') {
       sessionStorage.removeItem(PASSKEY_SESSION_KEY);
     }
@@ -816,6 +1013,26 @@ export default function App() {
       ? syncStatusMessage || 'Up to date'
       : 'Auto-sync ready';
 
+  if (serverBooting) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F7F2EA] text-[#151719] dark:bg-[#24292F] dark:text-[#F7F2EA]">
+        <span className="font-display-condensed text-lg">Loading workspace...</span>
+      </div>
+    );
+  }
+
+  if (!serverUser) {
+    return (
+      <AuthScreen
+        isDark={isDark}
+        onToggleTheme={() => handleToggleTheme()}
+        onAuthenticated={(token, user) => {
+          void applyServerSession(token, user);
+        }}
+      />
+    );
+  }
+
   if (!homeUnlocked) {
     return (
       <HomeLandingPage
@@ -834,7 +1051,7 @@ export default function App() {
     );
   }
 
-  if (showOnboarding) {
+  if (showOnboarding && !serverUser) {
     return (
       <OnboardingFlow
         isDark={isDark}
@@ -861,7 +1078,7 @@ export default function App() {
     );
   }
 
-  if (!vaultData && existingEnvelope) {
+  if (!vaultData && existingEnvelope && !serverUser) {
     return (
       <VaultLockScreen
         isDark={isDark}
@@ -876,7 +1093,7 @@ export default function App() {
     );
   }
 
-  if (!vaultData && storedUsers.length > 0) {
+  if (!vaultData && storedUsers.length > 0 && !serverUser) {
     return (
       <AccountSwitchScreen
         isDark={isDark}
@@ -894,6 +1111,13 @@ export default function App() {
   }
 
   if (!vaultData) {
+    if (serverUser) {
+      return (
+        <div className="min-h-screen flex items-center justify-center bg-[#F7F2EA] text-[#151719] dark:bg-[#24292F] dark:text-[#F7F2EA]">
+          <span className="font-display-condensed text-lg">Loading workspace...</span>
+        </div>
+      );
+    }
     return (
       <OnboardingFlow
         isDark={isDark}
@@ -1144,13 +1368,15 @@ export default function App() {
                   >
                     Readable JSON (.json)
                   </button>
-                  <button
-                    type="button"
-                    onClick={handleExportEncrypted}
-                    className="w-full rounded-md px-3 py-2 text-left text-xs hover:bg-[#F7F2EA] dark:hover:bg-[#24292F]"
-                  >
-                    Encrypted Backup (.merqato.enc)
-                  </button>
+                  {!serverUser && (
+                    <button
+                      type="button"
+                      onClick={handleExportEncrypted}
+                      className="w-full rounded-md px-3 py-2 text-left text-xs hover:bg-[#F7F2EA] dark:hover:bg-[#24292F]"
+                    >
+                      Encrypted Backup (.merqato.enc)
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -1264,7 +1490,15 @@ export default function App() {
         />
       )}
 
-      {showAdminSettings && (
+      {showAdminSettings && serverUser && serverToken && (
+        <TeamModal
+          token={serverToken}
+          currentUser={serverUser}
+          onClose={() => setShowAdminSettings(false)}
+        />
+      )}
+
+      {showAdminSettings && !serverUser && (
         <AdminSettingsModal
           vaultData={vaultData}
           capabilities={capabilities}
