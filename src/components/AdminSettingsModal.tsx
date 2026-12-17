@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   CloudDownload,
   CloudUpload,
+  Copy,
   Download,
   KeyRound,
   Lock,
@@ -25,6 +26,8 @@ interface AdminSettingsModalProps {
   onImportPackage: (file: File) => Promise<void>;
   onPushRemote: (target: 'neon' | 'cloudflare') => Promise<string>;
   onPullRemote: (target: 'neon' | 'cloudflare') => Promise<string>;
+  onSetSyncPassphrase: (passphrase: string) => void;
+  syncStatusLabel?: string;
   onLockVault: () => void;
   onReopenOnboarding: () => void;
 }
@@ -41,12 +44,26 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
   onImportPackage,
   onPushRemote,
   onPullRemote,
+  onSetSyncPassphrase,
+  syncStatusLabel,
   onLockVault,
   onReopenOnboarding,
 }) => {
   const [newPass, setNewPass] = useState('');
+  const [syncPass, setSyncPass] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
   const [busy, setBusy] = useState(false);
+
+  const handleSaveSyncPass = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (syncPass.trim().length < 6) {
+      setStatusMsg('Workspace passphrase must be at least 6 characters.');
+      return;
+    }
+    onSetSyncPassphrase(syncPass.trim());
+    setSyncPass('');
+    setStatusMsg('Workspace passphrase saved. Cross-device sync starts automatically.');
+  };
 
   const handleSavePassphrase = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -170,6 +187,65 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
               </button>
             ))}
           </div>
+        </div>
+
+        {/* Cross-Device Workspace */}
+        <div className="rounded-lg border border-[#E2D9CB] dark:border-[#3B424B] bg-[#F7F2EA]/70 dark:bg-[#24292F] p-4 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-bold">Cross-Device Workspace</p>
+            <span
+              className={`text-[11px] font-semibold ${
+                vaultData.syncPassphrase
+                  ? 'text-emerald-700 dark:text-emerald-400'
+                  : 'text-[#CD7C32]'
+              }`}
+            >
+              {vaultData.syncPassphrase ? syncStatusLabel || 'Auto-sync on' : 'Not connected'}
+            </span>
+          </div>
+          <p className="text-[11px] leading-relaxed text-[#4A4E54] dark:text-[#B8B4AC]">
+            Share this code and the workspace passphrase with your partner. Each device enters
+            them once, then answers and comments sync automatically.
+          </p>
+          <div className="flex items-center gap-2">
+            <code className="min-w-0 flex-1 truncate rounded-md border border-[#D8CFC0] dark:border-[#3B424B] bg-[#FFFDF9] dark:bg-[#1B1F24] px-2.5 py-1.5 font-mono-tabular text-[11px]">
+              {vaultData.profile.vaultId}
+            </code>
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard?.writeText(vaultData.profile.vaultId);
+                setStatusMsg('Workspace code copied.');
+              }}
+              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#D8CFC0] dark:border-[#3B424B] px-2.5 py-1.5 text-[11px] font-semibold hover:border-[#B60212]"
+            >
+              <Copy className="h-3.5 w-3.5" />
+              <span>Copy</span>
+            </button>
+          </div>
+          <form onSubmit={handleSaveSyncPass} className="flex flex-col gap-2 sm:flex-row">
+            <input
+              type="password"
+              value={syncPass}
+              onChange={(e) => setSyncPass(e.target.value)}
+              placeholder={
+                vaultData.syncPassphrase
+                  ? 'Change workspace passphrase'
+                  : 'Set workspace passphrase (6+ chars)'
+              }
+              className="min-w-0 flex-1 rounded-md border border-[#D8CFC0] dark:border-[#3B424B] bg-[#FFFDF9] dark:bg-[#1B1F24] px-3 py-1.5 text-xs focus:border-[#B60212] focus:outline-none"
+            />
+            <button
+              type="submit"
+              className="inline-flex items-center justify-center gap-1 rounded-md bg-[#151719] dark:bg-[#E7CCB1] px-3 py-1.5 text-xs font-semibold text-white dark:text-[#151719]"
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+              <span>{vaultData.syncPassphrase ? 'Update' : 'Enable'}</span>
+            </button>
+          </form>
+          <p className="text-[11px] text-[#4A4E54] dark:text-[#B8B4AC]">
+            Note: if two devices edit at the same moment, the last save wins.
+          </p>
         </div>
 
         {/* Neon / Cloudflare Sync Actions */}

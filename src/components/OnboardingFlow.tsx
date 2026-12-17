@@ -26,6 +26,7 @@ interface OnboardingFlowProps {
   }) => Promise<void>;
   onCancelIfReturning?: () => void;
   onReturnToHome?: () => void;
+  onJoinWorkspace?: (vaultId: string, passphrase: string) => Promise<void>;
 }
 
 export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
@@ -36,9 +37,16 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
   onComplete,
   onCancelIfReturning,
   onReturnToHome,
+  onJoinWorkspace,
 }) => {
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
+  const [showJoin, setShowJoin] = useState(false);
+  const [joinCode, setJoinCode] = useState('');
+  const [joinPass, setJoinPass] = useState('');
+  const [joining, setJoining] = useState(false);
+  const [joinError, setJoinError] = useState('');
 
   const [name, setName] = useState(initialProfile?.name || '');
   const [role, setRole] = useState<UserRole>(initialProfile?.role || 'Partner');
@@ -151,6 +159,24 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to start.');
       setSubmitting(false);
+    }
+  };
+
+  const handleJoinWorkspace = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onJoinWorkspace) return;
+    if (!joinCode.trim() || joinPass.trim().length < 6) {
+      setJoinError('Enter the workspace code and the workspace passphrase (6+ characters).');
+      return;
+    }
+    setJoining(true);
+    setJoinError('');
+    try {
+      await onJoinWorkspace(joinCode.trim(), joinPass);
+    } catch (err) {
+      setJoinError(err instanceof Error ? err.message : 'Could not join that workspace.');
+    } finally {
+      setJoining(false);
     }
   };
 
@@ -435,6 +461,60 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
             </button>
           </div>
         </form>
+
+        {onJoinWorkspace && (
+          <section className="mx-auto mt-6 w-full max-w-3xl rounded-xl border border-[#E2D9CB] dark:border-[#3B424B] bg-[#FFFDF9] dark:bg-[#1B1F24] p-4 sm:p-5">
+            <button
+              type="button"
+              onClick={() => setShowJoin((v) => !v)}
+              className="flex w-full items-center justify-between gap-3 text-left"
+            >
+              <span>
+                <span className="block text-sm font-semibold">
+                  Already have a workspace on another device?
+                </span>
+                <span className="block text-xs text-[#4A4E54] dark:text-[#B8B4AC]">
+                  Join it with your workspace code and passphrase - no files needed.
+                </span>
+              </span>
+              <span className="text-lg font-bold text-[#B60212] dark:text-[#E7CCB1]">
+                {showJoin ? '−' : '+'}
+              </span>
+            </button>
+
+            {showJoin && (
+              <form onSubmit={handleJoinWorkspace} className="mt-4 space-y-3">
+                <input
+                  type="text"
+                  value={joinCode}
+                  onChange={(e) => setJoinCode(e.target.value)}
+                  placeholder="Workspace code (from Admin settings on the other device)"
+                  className="w-full rounded-lg border border-[#D8CFC0] dark:border-[#3B424B] bg-[#F7F2EA] dark:bg-[#24292F] px-3.5 py-2.5 text-sm focus:border-[#B60212] focus:outline-none"
+                />
+                <input
+                  type="password"
+                  value={joinPass}
+                  onChange={(e) => setJoinPass(e.target.value)}
+                  placeholder="Workspace passphrase (shared with your partner)"
+                  className="w-full rounded-lg border border-[#D8CFC0] dark:border-[#3B424B] bg-[#F7F2EA] dark:bg-[#24292F] px-3.5 py-2.5 text-sm focus:border-[#B60212] focus:outline-none"
+                />
+                {joinError && (
+                  <p role="alert" className="text-xs font-medium text-[#B60212] dark:text-[#E7CCB1]">
+                    {joinError}
+                  </p>
+                )}
+                <button
+                  type="submit"
+                  disabled={joining}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#151719] dark:bg-[#E7CCB1] px-5 py-2.5 text-sm font-semibold text-white dark:text-[#151719] disabled:opacity-45 sm:w-auto"
+                >
+                  <span>{joining ? 'Connecting...' : 'Join Workspace'}</span>
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              </form>
+            )}
+          </section>
+        )}
       </main>
       <SiteFooter isDark={isDark} onLogoClick={onReturnToHome} />
     </div>

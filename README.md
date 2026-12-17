@@ -46,17 +46,22 @@ Requirements: Wrangler authenticated to the MerQato Digital Cloudflare account
 
 ## Partner sharing workflow
 
-The vault API only stores ciphertext, so every partner needs the same vault
-ID and passphrase to read the shared workspace:
+The vault API only stores ciphertext, so every partner needs the same
+workspace code and workspace passphrase:
 
-1. One partner creates the workspace and sets a vault passphrase.
-2. Export the encrypted vault (`.merqato.enc`) and send it to the partner.
-3. The partner imports it on the lock screen with the same passphrase.
-4. Both can now use **Admin settings → Cloudflare Free Account Sync → Push /
-   Pull** to exchange updates through the deployed KV store.
+1. On one device, open **Admin settings → Cross-Device Workspace** and set a
+   workspace passphrase.
+2. Copy the workspace code and send it with the passphrase to your partner.
+3. On the other device, open the site, enter the home access code, and choose
+   **Already have a workspace on another device?** in onboarding.
+4. Enter the workspace code and passphrase once. The app then pulls the latest
+   copy on open and pushes changes automatically.
 
-Without a shared vault, import/export of packages still merges proposals
-manually.
+Caveat: sync is last-write-wins. If two devices edit at the exact same moment,
+the later save replaces the earlier one.
+
+Without a shared workspace, import/export of `.merqato.enc` packages still
+merges proposals manually.
 
 ## Integration status
 

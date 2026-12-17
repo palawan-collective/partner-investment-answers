@@ -47,6 +47,7 @@ import {
   triggerFileDownload,
 } from './lib/format';
 import { createStarterNotifications, sanitizeVaultWithoutMockData } from './lib/seedData';
+import { pullRemoteEnvelope, pushRemoteEnvelope } from './lib/cloudSync';
 import { HomeLandingPage } from './components/HomeLandingPage';
 import { SiteFooter } from './components/SiteFooter';
 import { OnboardingFlow } from './components/OnboardingFlow';
@@ -88,6 +89,14 @@ export default function App() {
   const [showNotifications, setShowNotifications] = useState(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [showAdminSettings, setShowAdminSettings] = useState(false);
+
+  // Cross-device auto sync (Cloudflare KV)
+  const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
+  const [syncStatusMessage, setSyncStatusMessage] = useState('');
+  const [syncReady, setSyncReady] = useState(false);
+  const syncBootstrappedRef = useRef<string | null>(null);
+  const lastRemoteSerializedRef = useRef('');
+  const syncTimerRef = useRef<number | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -192,6 +201,100 @@ export default function App() {
       active = false;
     };
   }, []);
+
+  // ---- Cross-device auto sync: pull the newest vault once, then push changes ----
+  const activeVaultId = vaultData?.profile.vaultId || '';
+  const syncPassphrase = vaultData?.syncPassphrase || '';
+  const cloudSyncAvailable = Boolean(capabilities?.cloudflareConfigured && syncPassphrase);
+
+  useEffect(() => {
+    if (!activeVaultId || !syncPassphrase || !capabilities?.cloudflareConfigured) {
+      setSyncReady(false);
+      return;
+    }
+    if (syncBootstrappedRef.current === activeVaultId) return;
+    syncBootstrappedRef.current = activeVaultId;
+    let cancelled = false;
+    setSyncReady(false);
+    setSyncStatus('syncing');
+    setSyncStatusMessage('Checking Cloudflare for a newer copy...');
+
+    (async () => {
+      try {
+        const remote = await pullRemoteEnvelope(activeVaultId);
+        if (cancelled) return;
+        const localUpdatedAt = existingEnvelope?.updatedAt || '';
+        const localTime = localUpdatedAt ? Date.parse(localUpdatedAt) : 0;
+        const remoteTime = remote ? Date.parse(remote.updatedAt) : 0;
+
+        if (remote && remoteTime > localTime) {
+          const remoteData = await decryptVaultData<WorkspaceVaultData>(remote, syncPassphrase);
+          const { cleaned } = sanitizeVaultWithoutMockData(remoteData);
+          if (cancelled) return;
+          lastRemoteSerializedRef.current = JSON.stringify(cleaned);
+          await persistVault(cleaned, activePassphrase);
+          if (cleaned.profile.themePreference) {
+            setIsDark(cleaned.profile.themePreference === 'dark');
+          }
+          if (!cleaned.proposals.some((p) => p.id === selectedProposalId)) {
+            setSelectedProposalId(cleaned.proposals[0]?.id || '');
+          }
+          setSyncStatus('synced');
+          setSyncStatusMessage(`Pulled latest from Cloudflare · ${formatDateTime(remote.updatedAt)}`);
+        } else {
+          if (remote && remoteTime === localTime) {
+            lastRemoteSerializedRef.current = JSON.stringify(vaultData);
+          }
+          setSyncStatus('synced');
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setSyncStatus('error');
+          setSyncStatusMessage(err instanceof Error ? err.message : 'Sync failed');
+        }
+      } finally {
+        if (!cancelled) setSyncReady(true);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeVaultId, syncPassphrase, capabilities?.cloudflareConfigured]);
+
+  useEffect(() => {
+    if (!syncReady || !vaultData || !activeVaultId || !syncPassphrase) return;
+    if (!capabilities?.cloudflareConfigured) return;
+    const serialized = JSON.stringify(vaultData);
+    if (serialized === lastRemoteSerializedRef.current) return;
+
+    if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+    const dataToPush = vaultData;
+    const pass = syncPassphrase;
+
+    syncTimerRef.current = window.setTimeout(async () => {
+      syncTimerRef.current = null;
+      setSyncStatus('syncing');
+      try {
+        const env = await encryptVaultData(dataToPush, pass, dataToPush.profile.vaultId);
+        const syncedAt = await pushRemoteEnvelope(env);
+        lastRemoteSerializedRef.current = JSON.stringify(dataToPush);
+        setSyncStatus('synced');
+        setSyncStatusMessage(`Saved to Cloudflare · ${formatDateTime(syncedAt)}`);
+      } catch (err) {
+        setSyncStatus('error');
+        setSyncStatusMessage(err instanceof Error ? err.message : 'Sync failed');
+      }
+    }, 2500);
+
+    return () => {
+      if (syncTimerRef.current) {
+        window.clearTimeout(syncTimerRef.current);
+        syncTimerRef.current = null;
+      }
+    };
+  }, [vaultData, syncReady, activeVaultId, syncPassphrase, capabilities?.cloudflareConfigured]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -573,11 +676,8 @@ export default function App() {
 
   const handlePushRemote = async (target: 'neon' | 'cloudflare'): Promise<string> => {
     if (!vaultData || !activePassphrase) throw new Error('Vault is locked.');
-    const envelope = await encryptVaultData(
-      vaultData,
-      activePassphrase,
-      vaultData.profile.vaultId
-    );
+    const pass = vaultData.syncPassphrase || activePassphrase;
+    const envelope = await encryptVaultData(vaultData, pass, vaultData.profile.vaultId);
     const res = await fetch(`/api/storage/${target}/push`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -590,7 +690,13 @@ export default function App() {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || `Failed to push to ${target}`);
-    await persistVault({ ...vaultData, lastSyncedAt: data.syncedAt });
+    const nextData: WorkspaceVaultData = { ...vaultData, lastSyncedAt: data.syncedAt };
+    if (target === 'cloudflare') {
+      lastRemoteSerializedRef.current = JSON.stringify(nextData);
+      setSyncStatus('synced');
+      setSyncStatusMessage(`Saved to Cloudflare · ${formatDateTime(data.syncedAt)}`);
+    }
+    await persistVault(nextData);
     return `Encrypted vault pushed to ${target === 'neon' ? 'Neon PostgreSQL' : 'Cloudflare'} (${formatDateTime(data.syncedAt)}).`;
   };
 
@@ -611,12 +717,57 @@ export default function App() {
       ciphertext: data.vault.ciphertext,
       updatedAt: data.vault.updated_at || data.vault.updatedAt || new Date().toISOString(),
     };
-    const decrypted = await decryptVaultData<WorkspaceVaultData>(remoteEnv, activePassphrase);
-    await persistVault({
+    const pass = vaultData.syncPassphrase || activePassphrase;
+    const decrypted = await decryptVaultData<WorkspaceVaultData>(remoteEnv, pass);
+    const nextData: WorkspaceVaultData = {
       ...decrypted,
       lastSyncedAt: new Date().toISOString(),
-    });
+    };
+    if (target === 'cloudflare') {
+      lastRemoteSerializedRef.current = JSON.stringify(nextData);
+      setSyncStatus('synced');
+      setSyncStatusMessage(`Pulled from Cloudflare · ${formatDateTime(remoteEnv.updatedAt)}`);
+    }
+    await persistVault(nextData);
     return `Restored latest vault from ${target === 'neon' ? 'Neon PostgreSQL' : 'Cloudflare'}.`;
+  };
+
+  const handleSetSyncPassphrase = (pass: string) => {
+    if (!vaultData) return;
+    persistVault({ ...vaultData, syncPassphrase: pass });
+    setSyncStatus('idle');
+    setSyncStatusMessage('');
+  };
+
+  const handleJoinWorkspace = async (vaultId: string, passphrase: string) => {
+    const remote = await pullRemoteEnvelope(vaultId.trim());
+    if (!remote) {
+      throw new Error('No workspace found with that code. Check the code and try again.');
+    }
+    const decrypted = await decryptVaultData<WorkspaceVaultData>(remote, passphrase);
+    const { cleaned } = sanitizeVaultWithoutMockData(decrypted);
+    if (getStoredUsersDirectory().some((u) => u.userId === cleaned.profile.id)) {
+      throw new Error(
+        'This workspace is already on this device. Open it from the sign-in screen and use Pull in Admin settings.'
+      );
+    }
+    const joined: WorkspaceVaultData = { ...cleaned, syncPassphrase: passphrase };
+    const deviceKey = getOrCreateAutoDeviceKey(joined.profile.id);
+    await saveWorkspaceEncrypted(joined, deviceKey);
+    setActiveUserId(joined.profile.id);
+    setPendingUserId(joined.profile.id);
+    setActivePassphrase(deviceKey);
+    setHasCustomLock(false);
+    setVaultData(joined);
+    setStoredUsers(getStoredUsersDirectory());
+    setShowOnboarding(false);
+    setEditingProfile(false);
+    setSelectedProposalId(joined.proposals[0]?.id || '');
+    setActiveTab('qa');
+    syncBootstrappedRef.current = joined.profile.vaultId;
+    lastRemoteSerializedRef.current = JSON.stringify(joined);
+    setSyncStatus('synced');
+    setSyncStatusMessage(`Joined workspace · ${formatDateTime(remote.updatedAt)}`);
   };
 
   const activeProposal = useMemo(() => {
@@ -631,6 +782,15 @@ export default function App() {
     () => (vaultData?.notifications || []).filter((n) => !n.read).length,
     [vaultData]
   );
+
+  const syncStatusLabel =
+    syncStatus === 'syncing'
+      ? 'Syncing...'
+      : syncStatus === 'error'
+      ? `Sync error: ${syncStatusMessage}`
+      : syncStatus === 'synced'
+      ? syncStatusMessage || 'Up to date'
+      : 'Auto-sync ready';
 
   if (!homeUnlocked) {
     return (
@@ -659,6 +819,7 @@ export default function App() {
         existingProposals={editingProfile ? vaultData?.proposals : undefined}
         onComplete={handleOnboardingComplete}
         onReturnToHome={handleReturnToHome}
+        onJoinWorkspace={handleJoinWorkspace}
         onCancelIfReturning={
           editingProfile && vaultData
             ? () => {
@@ -715,6 +876,7 @@ export default function App() {
         onToggleTheme={handleToggleTheme}
         onComplete={handleOnboardingComplete}
         onReturnToHome={handleReturnToHome}
+        onJoinWorkspace={handleJoinWorkspace}
       />
     );
   }
@@ -1091,6 +1253,8 @@ export default function App() {
           onImportPackage={handleImportPackageInWorkspace}
           onPushRemote={handlePushRemote}
           onPullRemote={handlePullRemote}
+          onSetSyncPassphrase={handleSetSyncPassphrase}
+          syncStatusLabel={syncStatusLabel}
           onLockVault={handleLockVault}
           onReopenOnboarding={() => {
             setEditingProfile(true);

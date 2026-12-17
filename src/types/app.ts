@@ -279,6 +279,8 @@ export interface WorkspaceVaultData {
   proposals: Proposal[];
   notifications: ActivityNotification[];
   lastSyncedAt?: string;
+  /** Shared secret used to encrypt cross-device sync payloads (never the local lock key). */
+  syncPassphrase?: string;
 }
 
 export interface StoredUserSummary {
