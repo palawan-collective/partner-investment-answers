@@ -1,0 +1,67 @@
+@import "tailwindcss";
+@import "@fontsource-variable/open-sans/wdth.css";
+@import "@fontsource-variable/open-sans/wdth-italic.css";
+@import "@fontsource/tinos/400.css";
+@import "@fontsource/tinos/400-italic.css";
+@import "@fontsource/jetbrains-mono/400.css";
+@import "@fontsource/jetbrains-mono/600.css";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --mq-paper: #F7F2EA;
+    --mq-surface: #FFFDF9;
+    --mq-ink: #151719;
+    --mq-slate: #24292F;
+    --mq-crimson: #B60212;
+    --mq-crimson-bright: #D6001C;
+    --mq-sand: #E7CCB1;
+    --mq-ochre: #CD7C32;
+  }
+
+  html {
+    font-family: "Open Sans Variable", "Open Sans", system-ui, -apple-system, sans-serif;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: #F7F2EA;
+    color: #151719;
+  }
+
+  html.dark body {
+    background-color: #24292F;
+    color: #F7F2EA;
+  }
+}
+
+.font-display-condensed {
+  font-family: "Open Sans Variable", "Open Sans", system-ui, sans-serif;
+  font-variation-settings: "wdth" 75, "wght" 700;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+
+.font-editorial-italic {
+  font-family: "Liberation Serif", "Tinos", Georgia, serif;
+  font-style: italic;
+}
+
+.font-mono-tabular {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

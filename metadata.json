@@ -1,0 +1,6 @@
+{
+  "name": "MerQato Align",
+  "description": "End-to-end encrypted Q&A alignment workspace and proposal tracker by MerQato Digital for founders, partners, and remote teams.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
