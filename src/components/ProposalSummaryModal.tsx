@@ -173,36 +173,121 @@ export const ProposalSummaryModal: React.FC<ProposalSummaryModalProps> = ({
             </span>
           </div>
 
-          {/* Open items */}
+          {/* Questions & answers */}
           <div>
-            <h3 className="text-xs font-bold text-[#151719] dark:text-[#F7F2EA]">
-              Open questions ({openItems.length})
-            </h3>
-            {openItems.length === 0 ? (
-              <p className="mt-1.5 inline-flex items-center gap-1.5 text-xs text-emerald-700 dark:text-emerald-400">
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                Every question has an answer.
-              </p>
-            ) : (
-              <ul className="mt-2 space-y-1.5">
-                {openItems.map((item) => (
-                  <li
-                    key={item.questionId}
-                    className="flex items-start justify-between gap-3 rounded-md border border-[#E2D9CB] dark:border-[#3B424B] bg-[#F7F2EA]/60 dark:bg-[#24292F] px-3 py-2 text-xs"
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-xs font-bold text-[#151719] dark:text-[#F7F2EA]">
+                Questions &amp; answers ({progress.totalQuestions})
+              </h3>
+              <span className="text-[11px] text-[#4A4E54] dark:text-[#B8B4AC]">
+                {progress.completedQuestions} answered · {openItems.length} open
+              </span>
+            </div>
+            <div className="mt-2 space-y-2">
+              {proposal.questions.map((q) => {
+                const item = progress.items.find((i) => i.questionId === q.id);
+                const latest = q.answers.length ? q.answers[q.answers.length - 1] : undefined;
+                const selectedOptions = latest?.selectedOptions || [];
+                const numericEntries = Object.entries(latest?.numericValues || {});
+                const textEntries = Object.entries(latest?.textValues || {}).filter(
+                  ([, value]) => value.trim()
+                );
+                const hasStructuredDetails =
+                  selectedOptions.length > 0 ||
+                  numericEntries.length > 0 ||
+                  textEntries.length > 0 ||
+                  Boolean(latest?.notes);
+                const stateClass =
+                  item?.state === 'completed'
+                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-400'
+                    : item?.state === 'researching'
+                    ? 'bg-[#E7CCB1]/50 text-[#8A5A1F] dark:bg-[#24292F] dark:text-[#E7CCB1]'
+                    : 'bg-[#B60212]/10 text-[#B60212] dark:bg-[#B60212]/20 dark:text-[#E7CCB1]';
+
+                return (
+                  <div
+                    key={q.id}
+                    className="rounded-md border border-[#E2D9CB] dark:border-[#3B424B] bg-[#F7F2EA]/60 dark:bg-[#24292F] p-3 text-xs"
                   >
-                    <span className="min-w-0">
-                      <span className="font-mono-tabular font-semibold text-[#B60212] dark:text-[#E7CCB1]">
-                        Q{item.order}
-                      </span>{' '}
-                      <span className="text-[#151719] dark:text-[#F7F2EA]">{item.prompt}</span>
-                    </span>
-                    <span className="shrink-0 text-[11px] font-semibold text-[#CD7C32] dark:text-[#E7CCB1]">
-                      {STATE_LABELS[item.state] || item.state}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <span className="font-semibold text-[#151719] dark:text-[#F7F2EA]">
+                        Q{q.order} · {q.category}
+                      </span>
+                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${stateClass}`}>
+                        {STATE_LABELS[item?.state || ''] || 'Open'}
+                      </span>
+                    </div>
+
+                    <p className="mt-1 font-medium text-[#151719] dark:text-[#F7F2EA]">{q.prompt}</p>
+
+                    {latest ? (
+                      <div className="mt-1.5 space-y-1 text-[#4A4E54] dark:text-[#B8B4AC]">
+                        <p className="text-[11px]">
+                          {latest.authorName} ({latest.authorRole}) ·{' '}
+                          {(latest.status || 'estimated').replace('_', ' ')} ·{' '}
+                          {formatDateTime(latest.updatedAt || latest.createdAt)}
+                        </p>
+
+                        {selectedOptions.length > 0 && (
+                          <p>
+                            <span className="font-semibold">Selected:</span>{' '}
+                            {selectedOptions.join(' · ')}
+                          </p>
+                        )}
+
+                        {latest.otherText && (
+                          <p>
+                            <span className="font-semibold">Other:</span> {latest.otherText}
+                          </p>
+                        )}
+
+                        {numericEntries.length > 0 && (
+                          <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 sm:grid-cols-3">
+                            {numericEntries.map(([key, value]) => (
+                              <p key={key} className="font-mono-tabular">
+                                <span className="capitalize">
+                                  {key.replace(/Php$/, '').replace(/([A-Z])/g, ' $1')}:
+                                </span>{' '}
+                                {key.endsWith('Php') ? formatPhp(value) : value}
+                              </p>
+                            ))}
+                          </div>
+                        )}
+
+                        {textEntries.length > 0 && (
+                          <div className="space-y-0.5">
+                            {textEntries.map(([key, value]) => (
+                              <p key={key}>
+                                <span className="font-semibold capitalize">
+                                  {key.replace(/([A-Z])/g, ' $1')}:
+                                </span>{' '}
+                                {value}
+                              </p>
+                            ))}
+                          </div>
+                        )}
+
+                        {latest.notes && (
+                          <p>
+                            <span className="font-semibold">Notes:</span> {latest.notes}
+                          </p>
+                        )}
+
+                        {!hasStructuredDetails && latest.body && (
+                          <p className="whitespace-pre-line text-[#151719] dark:text-[#F7F2EA]">
+                            {latest.body}
+                          </p>
+                        )}
+                      </div>
+                    ) : (
+                      <p className="mt-1 text-[11px] text-[#4A4E54] dark:text-[#B8B4AC]">
+                        No answer yet.
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
             {openItems.length > 0 && (
               <p className="mt-1.5 text-[11px] text-[#4A4E54] dark:text-[#B8B4AC]">
                 You can still submit with open questions, but they will be visible to the admin
