@@ -133,18 +133,13 @@ export default {
         return json({ error: 'An account with this email already exists. Sign in instead.' }, 409);
       }
       const existing = await env.VAULT_KV.list({ prefix: 'user:', limit: 1 });
-      if (existing.keys.length > 0) {
-        return json(
-          { error: 'This site already has an admin. Ask the admin to create your account.' },
-          403
-        );
-      }
+      const isFirstUser = existing.keys.length === 0;
       const { hash, salt } = await hashPassword(password);
       const user = {
         id: `usr_${randomHex(6)}`,
         email,
         name,
-        role: 'Admin',
+        role: isFirstUser ? 'Admin' : 'Partner',
         passwordHash: hash,
         salt,
         createdAt: new Date().toISOString(),

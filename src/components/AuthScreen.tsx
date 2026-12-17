@@ -72,11 +72,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               Private Partner Workspace
             </p>
             <h1 className="mt-1 font-display-condensed text-3xl">
-              {mode === 'register' ? 'Create the admin account' : 'Welcome back'}
+              {mode === 'register' ? 'Create your account' : 'Welcome back'}
             </h1>
             <p className="mt-1.5 text-sm text-[#4A4E54] dark:text-[#B8B4AC]">
               {mode === 'register'
-                ? 'First account on this site becomes the admin. Partners are added by the admin.'
+                ? 'Anyone with this site link can join with an email and password. The first account becomes the admin.'
                 : 'Sign in with your email and password.'}
             </p>
 
@@ -171,7 +171,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 className="text-xs font-semibold text-[#B60212] dark:text-[#E7CCB1] hover:underline"
               >
                 {mode === 'login'
-                  ? 'First time setting this up? Create the admin account'
+                  ? 'New here? Create an account'
                   : 'Already have an account? Sign in'}
               </button>
             </div>
